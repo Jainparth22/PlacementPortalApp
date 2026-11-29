@@ -15,7 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+# --prefer-binary: take an older ready-built package over a newer one that would need compiling
+# (a release whose wheels are still uploading would otherwise break the build).
+RUN pip install --upgrade pip && pip install --prefer-binary -r requirements.txt
 
 COPY . .
 RUN sed -i 's/\r$//' docker/entrypoint.sh && chmod +x docker/entrypoint.sh \
