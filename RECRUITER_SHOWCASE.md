@@ -23,8 +23,8 @@ Here’s where you can see my computer science fundamentals applied in practice:
 
 | Skill | Where to See It | Why It Matters |
 |-------|-----------------|----------------|
-| **System Design** | 12 tables in `models.py`, `UniqueConstraint(student, drive)`, state machines for drives | Shows I know how to model complex, real-world relationships, going way beyond a simple `users` table. |
-| **REST API Architecture** | 53 endpoints in `api.yaml`, consistent pattern (`decorator → validate → query → jsonify`), pagination | Proves I write consistent, predictable, and scalable APIs, rather than ad-hoc scripts. |
+| **System Design** | 14 tables in `models.py`, `UniqueConstraint(student, drive)`, state machines for drives | Shows I know how to model complex, real-world relationships, going way beyond a simple `users` table. |
+| **REST API Architecture** | 58 documented API paths in `api.yaml`, consistent pattern (`decorator → validate → query → jsonify`), pagination | Proves I write consistent, predictable, and scalable APIs, rather than ad-hoc scripts. |
 | **Auth & Access Control** | `@role_required` decorators, JWT expiration, **stateful JTI blacklisting** in `auth.py` | Shows a deep understanding of session management and token revocation, not just basic stateless JWTs. |
 | **Security Best Practices** | Input validation, secure file uploads, 5MB file limits, **rate limiting (per IP + per account + per user)** via Redis | Demonstrates maturity in defense-in-depth and protecting infrastructure from abuse. |
 | **Performance Optimization** | Redis Cache-Aside (`cache.py`), global pagination | Shows I build for scale so the database and DOM don't choke under load. |
@@ -39,7 +39,7 @@ I didn't just pick tools because they are popular; I picked them to solve specif
 
 | Decision | Why I Chose It | The Fallback I Built |
 |----------|----------------|----------------------|
-| **Flask over Django** | I wanted explicit control over 53 endpoints using Blueprints, keeping the architecture lean and modular. | — |
+| **Flask over Django** | I wanted explicit control over the API using Blueprints, keeping the architecture lean and modular. | — |
 | **Vue 3 CDN over React** | I wanted a reactive SPA without the overhead of a build step (`npm run build`). | — |
 | **Postgres (Prod) + SQLite (Local)** | PostgreSQL for production concurrency, SQLite so local development is zero-setup; schema changes are Alembic migrations. | If `DATABASE_URL` is missing, it safely falls back to local SQLite. |
 | **Redis (3 roles) vs In-Memory** | Redis is the shared cache, the Celery queue, and the durable store for token blacklist/rate limits; each has different eviction/persistence needs so they are configured separately. | If Redis fails, the app degrades to an in-process cache and in-memory counters instead of crashing. |
@@ -88,4 +88,4 @@ If you'd like to test the app, here are a few things to try out, ranging from ob
 
 ## 6. The 30-Second Elevator Pitch
 
-"I built a 53-endpoint campus placement system that’s actually demo-ready: it has 8 seeded accounts, 1-click login, strict PDF-only resume guards, eligibility checks, global pagination, IP rate limiting, and JTI-blacklisted logouts. It runs on a Redis cache with three distinct fallback layers, a Celery task queue that gracefully degrades to synchronous execution, and a Volume-aware storage system. You can test the AI resume parser, or try to break the app—going to `page=999` returns an empty list rather than crashing, duplicate applications throw a 409, and the health check stays green even if the cache goes down."
+"I built a campus placement system with 58 documented API paths that’s actually demo-ready: it has 8 seeded accounts, 1-click login, strict PDF-only resume guards, eligibility checks, global pagination, IP rate limiting, and JTI-blacklisted logouts. It runs on a Redis cache with three distinct fallback layers, a Celery task queue that gracefully degrades to synchronous execution, and a Volume-aware storage system. You can test the AI resume parser, or try to break the app—going to `page=999` returns an empty list rather than crashing, duplicate applications throw a 409, and the health check stays green even if the cache goes down."

@@ -380,6 +380,5 @@ Sample résumés for the ATS check are in `Sample Resumes/`; the expected score 
 - SSE holds a thread per open stream; for thousands of concurrent users use an async worker class or a dedicated stream service.
 - Passwords use Werkzeug's scrypt: deliberately slow (≈0.6 s p50 under 25 concurrent logins on one CPU) — consider a separate auth worker pool at scale.
 - "My interviews" lists are paginated in Python after loading; a SQL join would scale better.
-- Notifications are polled; WebSockets/SSE would make them live.
 - Blacklist check fails open if the state Redis is unreachable (see Security).
 - `datetime.utcnow()` is still used in places (deprecated, works); migrating to timezone-aware datetimes needs a data migration.
