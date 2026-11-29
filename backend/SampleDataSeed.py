@@ -18,7 +18,14 @@ import sys
 # Ensure backend package is importable
 sys.path.insert(0, os.path.dirname(__file__))
 
-from datetime import datetime
+from datetime import datetime, timedelta
+
+
+def _days_from_today(days, hour=23, minute=59):
+    """Demo dates move with the day the data is seeded, so drives are always open."""
+    day = datetime.utcnow() + timedelta(days=days)
+    return day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
 from werkzeug.security import generate_password_hash
 from app import create_app
 from models import (
@@ -126,7 +133,7 @@ def seed():
             eligibility_branch="CSE, IT, ECE",
             min_cgpa=7.0,
             eligible_year=2026,
-            application_deadline=datetime(2026, 4, 15),
+            application_deadline=_days_from_today(45),
             location="Bangalore",
             salary="12 LPA",
             job_type="Full-time",
@@ -147,7 +154,7 @@ def seed():
             eligibility_branch="CSE, IT",
             min_cgpa=6.5,
             eligible_year=2026,
-            application_deadline=datetime(2026, 3, 30),
+            application_deadline=_days_from_today(30),
             location="Pune",
             salary="25000/month",
             job_type="Internship",
@@ -168,7 +175,7 @@ def seed():
             eligibility_branch="CSE, IT, MBA",
             min_cgpa=7.5,
             eligible_year=2026,
-            application_deadline=datetime(2026, 4, 1),
+            application_deadline=_days_from_today(35),
             location="Indore",
             salary="8 LPA",
             job_type="Full-time",
@@ -330,7 +337,7 @@ def seed():
         for app_obj in shortlisted:
             interview = Interview(
                 application_id=app_obj.id,
-                interview_date=datetime(2026, 3, 20, 10, 0),
+                interview_date=_days_from_today(7, 10, 0),
                 mode="Online",
                 venue="Google Meet",
                 result="pending",
@@ -382,7 +389,7 @@ def seed():
             db.session.add(u); db.session.flush()
             cp = CompanyProfile(user_id=u.id, company_name=cname, hr_name="HR "+cname.split()[0], hr_email=email, hr_phone="9876000000", website=f"https://{email.split('@')[1]}", industry=industry, description=desc, approval_status="approved")
             db.session.add(cp); db.session.flush()
-            d = PlacementDrive(company_id=cp.id, drive_name=f"{cname} Hiring 2026", job_title=f"Trainee {industry}", job_description=f"Opportunity at {cname} for 2026 batch. {desc}", eligibility_branch="CSE, IT", min_cgpa=6.0, eligible_year=2026, application_deadline=datetime(2026, 4, 20), location="Remote", salary="6 LPA", job_type="Full-time", status="approved")
+            d = PlacementDrive(company_id=cp.id, drive_name=f"{cname} Hiring 2026", job_title=f"Trainee {industry}", job_description=f"Opportunity at {cname} for 2026 batch. {desc}", eligibility_branch="CSE, IT", min_cgpa=6.0, eligible_year=2026, application_deadline=_days_from_today(60), location="Remote", salary="6 LPA", job_type="Full-time", status="approved")
             db.session.add(d); db.session.flush()
             extra_drives.append(d)
             db.session.add(DriveApproval(drive_id=d.id, admin_id=admin.id, action="approved", remarks="Auto-approved extra pagination demo"))

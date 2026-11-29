@@ -31,7 +31,7 @@
 | Salary/CTC | 12 LPA |
 | Min CGPA | 7.0 |
 | Eligibility Branch | CSE, IT, ECE |
-| Deadline | 2026-04-15 |
+| Deadline | 45 days after the data is seeded |
 | Description | We are looking for B.Tech graduates to join our engineering team. Work on cloud-native applications using Python, Java, and React. Strong knowledge of data structures and algorithms required. |
 
 ### Drive 2: TechNova Intern
@@ -44,7 +44,7 @@
 | Salary/CTC | 25000/month |
 | Min CGPA | 6.5 |
 | Eligibility Branch | CSE, IT |
-| Deadline | 2026-03-30 |
+| Deadline | 30 days after the data is seeded |
 | Description | 6-month internship in our AI/ML division. Work on real-world NLP and computer vision projects. Experience with Python, machine learning, and deep learning preferred. |
 
 ---
@@ -72,7 +72,7 @@
 | Salary/CTC | 8 LPA |
 | Min CGPA | 7.5 |
 | Eligibility Branch | CSE, IT, MBA |
-| Deadline | 2026-04-01 |
+| Deadline | 35 days after the data is seeded |
 | Description | Analyze business data, create dashboards in Power BI, write SQL queries, and present insights to stakeholders. Strong communication and data visualization skills required. |
 
 ---
