@@ -13,6 +13,7 @@ from events import notify, relay_outbox, purge_published
 import sessions
 from celery_worker import celery
 from storage import get_storage
+from workflow import drives_open_to_students
 from models import db, User, StudentProfile, PlacementDrive, Application, MonthlyReport, Notification, AsyncJob
 
 log = logging.getLogger(__name__)
@@ -97,8 +98,7 @@ def send_daily_reminders(self):
         now = _now()
         upcoming_deadline = now + datetime.timedelta(days=3)
 
-        drives = PlacementDrive.query.filter(
-            PlacementDrive.status == 'approved',
+        drives = drives_open_to_students().filter(
             PlacementDrive.application_deadline >= now,
             PlacementDrive.application_deadline <= upcoming_deadline
         ).all()

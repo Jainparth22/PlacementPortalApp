@@ -1382,6 +1382,31 @@ paths:
                 items:
                   $ref: "#/components/schemas/Interview"
 
+  /api/v1/company/applications/{id}/resume:
+    get:
+      tags: [Company]
+      summary: Download the resume of an applicant to one of your drives
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: PDF file
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "403":
+          description: Not your applicant, company not approved, or application withdrawn
+        "404":
+          description: No resume
+
   /api/v1/company/applications/{id}/status:
     put:
       tags: [Company]

@@ -718,7 +718,7 @@ const app = createApp({
             }
             this.loading = false;
             if (res) {
-                this.showAlert(this.editingDriveId ? 'Drive updated!' : 'Drive created! Awaiting admin approval.', 'success');
+                this.showAlert(this.editingDriveId ? res.message : 'Drive created! Awaiting admin approval.', res.needs_review ? 'warning' : 'success');
                 this.showDriveForm = false;
                 this.resetDriveForm();
                 await this.loadCompanyDrives();
@@ -745,7 +745,20 @@ const app = createApp({
         async updateAppStatus(id, status) {
             if (!status) return;
             const res = await this.api(`/api/company/applications/${id}/status`, 'PUT', { status });
-            if (res) { this.showAlert('Status updated', 'success'); this.viewDriveApplications(this.driveApplications[0]?.drive_id); }
+            if (res) this.showAlert('Status updated', 'success');
+            this.viewDriveApplications(this.driveApplications[0]?.drive_id);   // show the real state either way
+        },
+        async downloadResume(appId) {
+            const resp = await this.authFetch(`/api/company/applications/${appId}/resume`);
+            if (!resp.ok) { this.showAlert('Resume is not available', 'danger'); return; }
+            const url = URL.createObjectURL(await resp.blob());
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `resume_application_${appId}.pdf`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
         },
         async updateCompanyProfile() {
             this.loading = true;
@@ -764,6 +777,7 @@ const app = createApp({
             if (res) {
                 this.showAlert('Interview scheduled!', 'success');
                 bootstrap.Modal.getInstance(document.getElementById('interviewModal')).hide();
+                if (this.driveApplications.length) this.viewDriveApplications(this.driveApplications[0].drive_id);
             }
         },
 

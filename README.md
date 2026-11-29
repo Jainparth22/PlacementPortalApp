@@ -1,8 +1,8 @@
 # Placement Portal Application (PPA V5)
 
 > **Campus placement system** — `Flask REST + Vue 3 SPA + Redis (cache / queue / state) + Celery + PostgreSQL/SQLite + HuggingFace ATS`
-> **Run it:** `docker compose up --build` → <http://localhost:5001> · **API docs:** `/api/docs` (ReDoc), `/api/swagger` · **Spec:** [api.yaml](api.yaml) (OpenAPI, 57 paths, versioned `/api/v1`, contract-tested against the real routes) · **Health:** `/health`
-> **Tests:** `pytest -q` (223 tests, no Redis/Postgres needed) · **CI:** [.github/workflows/test.yml](.github/workflows/test.yml)
+> **Run it:** `docker compose up --build` → <http://localhost:5001> · **API docs:** `/api/docs` (ReDoc), `/api/swagger` · **Spec:** [api.yaml](api.yaml) (OpenAPI, 58 paths, versioned `/api/v1`, contract-tested against the real routes) · **Health:** `/health`
+> **Tests:** `pytest -q` (249 tests, no Redis/Postgres needed) · **CI:** [.github/workflows/test.yml](.github/workflows/test.yml)
 
 ---
 
@@ -99,7 +99,7 @@ flowchart LR
 
 Every route follows `decorator → get data → validate → query → jsonify`. Roles: **Admin** (approve companies/drives, reports, user moderation), **Company** (drives, applications, interviews), **Student** (browse, apply, interviews, history, ATS check, CSV export).
 
-State machines: `Company pending→approved/rejected` · `Drive pending→approved/rejected→closed` (closed/rejected drives can't be edited) · `Application applied→shortlisted→selected/rejected→withdrawn` · `Interview pending→passed/failed`. `UniqueConstraint(student, drive)` makes duplicate applications impossible even under a race (the second request gets `409`).
+State rules ([workflow.py](backend/workflow.py)): `Company pending→approved/rejected` · `Drive pending→approved/rejected→closed` (closed and rejected drives can't be edited; changing an approved drive returns it to `pending` until an admin approves it again) · `Application applied→shortlisted→selected/rejected`, or `withdrawn` by the student while still open; selected, rejected and withdrawn are final · `Interview pending→passed/failed`, only while shortlisted. A status changes only if it is still what the request read, so a double click records one selection. `UniqueConstraint(student, drive)` makes duplicate applications impossible even under a race (the second request gets `409`). Drives of blacklisted or unapproved companies are hidden and refuse applications. A company can download the resume of its own applicants.
 
 ---
 
@@ -147,7 +147,7 @@ Implementation: [backend/cache.py](backend/cache.py). Tests: `tests/test_cache.p
 2. Rate limiter → atomic Redis counter, else in-memory counters.
 3. JWT blacklist → Redis (shared across workers), else in-memory (single process; fail-open is documented below).
 4. Tasks → Celery if a worker is alive, else run inline.
-5. HuggingFace asleep → `200` with a clearly flagged basic analysis (UI shows a warning banner) instead of a `500`.
+5. HuggingFace asleep or slow (45 s limit) → `200` saying the resume was not scored (UI shows a warning banner) instead of a `500`.
 
 ---
 
@@ -267,7 +267,7 @@ flask --app backend/app.py db check                        # CI: models and migr
 
 ## API
 
-57 paths in [api.yaml](api.yaml), validated as OpenAPI 3 in CI **and checked against the routes Flask actually serves** (`tests/test_api_spec.py` fails if they drift), rendered at `/api/docs`.
+58 paths in [api.yaml](api.yaml), validated as OpenAPI 3 in CI **and checked against the routes Flask actually serves** (`tests/test_api_spec.py` fails if they drift), rendered at `/api/docs`.
 
 - **Versioned**: `/api/v1/...`. Old unversioned `/api/...` paths still work as a deprecated alias (responses carry `Deprecation: true` and a `Link: rel="successor-version"` header). `/health` and the docs are unversioned.
 - **Pagination everywhere**: `?page=&per_page=` (default 6, max 50) → `{items,total,pages,page,per_page,has_next,has_prev}`. `page=999` returns an empty list, not an error.
@@ -283,7 +283,7 @@ flask --app backend/app.py db check                        # CI: models and migr
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q          # 223 tests: auth/JWT/blacklist, refresh-token rotation + reuse detection + CSRF, Idempotency-Key,
+pytest -q          # 249 tests: auth/JWT/blacklist, refresh-token rotation + reuse detection + CSRF, Idempotency-Key,
                    #   rate limits, cache (memory + fake Redis), storage (disk + S3/moto + Azure fake), outbox/SSE,
                    #   metrics + tracing, tasks/retries/idempotency/DLQ, eligibility, uploads, OpenAPI contract, SQL audit
 flake8             # lint

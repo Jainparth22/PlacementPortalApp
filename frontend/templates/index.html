@@ -864,21 +864,26 @@
                                 <td>${a.student_department}</td>
                                 <td>${formatDate(a.application_date)}</td>
                                 <td><span :class="statusBadge(a.status)">${a.status}</span></td>
-                                <td><select class="form-select form-select-sm d-inline-block" style="width:auto;"
-                                        @change="updateAppStatus(a.id,$event.target.value)">
+                                <td><select v-if="a.status==='applied' || a.status==='shortlisted'"
+                                        class="form-select form-select-sm d-inline-block" style="width:auto;"
+                                        @change="updateAppStatus(a.id,$event.target.value); $event.target.value=''">
                                         <option value="">Change</option>
-                                        <option value="shortlisted">Shortlist</option>
+                                        <option v-if="a.status==='applied'" value="shortlisted">Shortlist</option>
                                         <option value="selected">Select</option>
                                         <option value="rejected">Reject</option>
-                                    </select><button class="btn btn-sm btn-outline-info ms-1"
+                                    </select><button v-if="a.status==='applied' || a.status==='shortlisted'"
+                                        class="btn btn-sm btn-outline-info ms-1" title="Schedule interview"
                                         @click="scheduleInterview(a.id)"><i
-                                            class="bi bi-calendar-event"></i></button><button
-                                        class="btn btn-sm btn-outline-success ms-1"
+                                            class="bi bi-calendar-event"></i></button><template
+                                        v-if="a.status==='shortlisted'"><button class="btn btn-sm btn-outline-success ms-1"
                                         @click="updateInterviewResult(a.id, 'passed')" title="Interview Passed"><i
                                             class="bi bi-check-circle"></i></button><button
                                         class="btn btn-sm btn-outline-danger ms-1"
                                         @click="updateInterviewResult(a.id, 'failed')" title="Interview Failed"><i
-                                            class="bi bi-x-circle"></i></button></td>
+                                            class="bi bi-x-circle"></i></button></template><button
+                                        v-if="a.has_resume && a.status!=='withdrawn'"
+                                        class="btn btn-sm btn-outline-secondary ms-1" title="Download resume"
+                                        @click="downloadResume(a.id)"><i class="bi bi-file-earmark-pdf"></i> Resume</button></td>
                             </tr>
                             <tr v-if="!driveApplications.length">
                                 <td colspan="7" class="text-center text-muted">No applications</td>
@@ -1303,7 +1308,7 @@
                         <div v-else-if="atsResult">
                             <div v-if="atsFallback" class="alert alert-warning d-flex align-items-start small" role="alert">
                                 <i class="bi bi-exclamation-triangle-fill me-2"></i>
-                                <div><strong>ATS scoring is temporarily unavailable.</strong> The analysis service is waking up, so this is a basic profile-based fallback (not cached). Try again in about ${atsRetryMinutes} minutes.</div>
+                                <div><strong>Resume scoring is temporarily unavailable.</strong> Nothing was scored. Try again in about ${atsRetryMinutes} minutes.</div>
                             </div>
                             <pre class="bg-light p-3 rounded" style="white-space:pre-wrap;">${atsResult}</pre>
                         </div>

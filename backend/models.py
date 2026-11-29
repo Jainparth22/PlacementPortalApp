@@ -175,6 +175,7 @@ class Application(db.Model):
             'drive_name': self.drive.drive_name if self.drive else None,
             'company_name': self.drive.company.company_name if self.drive and self.drive.company else None,
             'job_title': self.drive.job_title if self.drive else None,
+            'has_resume': bool(self.student and self.student.resume_path),
             'application_date': self.application_date.isoformat() if self.application_date else None,
             'status': self.status,
             'interview_type': self.interview_type,

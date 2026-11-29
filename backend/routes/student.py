@@ -1,6 +1,7 @@
 import hashlib
 import logging
-from flask import Blueprint, request, jsonify
+from concurrent.futures import ThreadPoolExecutor
+from flask import Blueprint, current_app, request, jsonify
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
@@ -10,6 +11,7 @@ from auth import role_required
 from cache import cache_get, cache_set, cache_get_or_set, make_key, invalidate
 from ratelimit import rate_limit
 from idempotency import idempotent
+from workflow import OPEN_STATUSES, company_is_open, drives_open_to_students, move_application
 from storage import get_storage
 from routes.company import company_cache_ns
 from pagination import paginated_response
@@ -188,7 +190,7 @@ def browse_drives(user):
     per_page = min(50, max(1, request.args.get('per_page', 6, type=int)))
 
     def build():
-        query = PlacementDrive.query.filter_by(status='approved')
+        query = drives_open_to_students()
         if search:
             query = query.filter(
                 (PlacementDrive.drive_name.ilike(f'%{search}%')) |
@@ -232,7 +234,7 @@ def apply_for_drive(user, drive_id):
 
     drive = PlacementDrive.query.get_or_404(drive_id)
 
-    if drive.status != 'approved':
+    if drive.status != 'approved' or not company_is_open(drive.company):
         return jsonify({'error': 'Drive is not currently accepting applications'}), 400
 
     if drive.application_deadline and drive.application_deadline < datetime.utcnow():
@@ -242,13 +244,18 @@ def apply_for_drive(user, drive_id):
     if drive.min_cgpa and student.cgpa < drive.min_cgpa:
         return jsonify({'error': f'Minimum CGPA requirement is {drive.min_cgpa}. Your CGPA is {student.cgpa}.'}), 400
 
-    if drive.eligible_year and student.graduation_year and student.graduation_year != drive.eligible_year:
-        return jsonify({'error': f'This drive is for {drive.eligible_year} graduation year only.'}), 400
+    if drive.eligible_year:
+        if not student.graduation_year:
+            return jsonify({'error': 'Add your graduation year to your profile before applying to this drive.'}), 400
+        if student.graduation_year != drive.eligible_year:
+            return jsonify({'error': f'This drive is for {drive.eligible_year} graduation year only.'}), 400
 
-    if drive.eligibility_branch and student.department:
-        eligible_branches = [b.strip().lower() for b in drive.eligibility_branch.split(',')]
+    if drive.eligibility_branch:
+        eligible_branches = [b.strip().lower() for b in drive.eligibility_branch.split(',') if b.strip()]
         if eligible_branches and 'all' not in eligible_branches:
-            if student.department.lower() not in eligible_branches:
+            if not student.department:
+                return jsonify({'error': 'Add your department to your profile before applying to this drive.'}), 400
+            if student.department.strip().lower() not in eligible_branches:
                 return jsonify({'error': f'Your department "{student.department}" is not eligible for this drive.'}), 400
 
     # check if already applied
@@ -303,8 +310,11 @@ def withdraw_application(user, id):
     if app.status in ('selected', 'rejected'):
         return jsonify({'error': 'Cannot withdraw a finalized application'}), 400
 
-    app.status = 'withdrawn'
-    db.session.commit()
+    if app.status in OPEN_STATUSES:
+        if not move_application(app, 'withdrawn'):
+            db.session.rollback()
+            return jsonify({'error': 'This application was just changed. Reload and try again.'}), 409
+        db.session.commit()
     invalidate('stats', company_cache_ns(app.drive.company_id) if app.drive else 'stats')
     return jsonify({'message': 'Application withdrawn', 'application': app.to_dict()}), 200
 
@@ -394,6 +404,26 @@ def download_export(user, job_id):
 
 
 # ats resume check
+ATS_SPACE = 'parthjain/ResumeAnalyser'
+_ats_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='ats')
+
+
+def _call_scorer(resume_text, job_desc):
+    from gradio_client import Client
+    client = Client(ATS_SPACE)
+    try:
+        result = client.predict(resume_text, job_desc, api_name='/analyze_resume')   # version now deployed
+    except ValueError:
+        result = client.predict(resume_text, job_desc, api_name='/analyze')          # newer version
+    # the newer version returns (text report, data); the portal shows the text
+    return result[0] if isinstance(result, (list, tuple)) else result
+
+
+def _score_resume(resume_text, job_desc, timeout):
+    """Raises TimeoutError instead of holding the request open while the service wakes up."""
+    return _ats_pool.submit(_call_scorer, resume_text, job_desc).result(timeout=timeout)
+
+
 @student_bp.route('/api/student/ats-check', methods=['POST'])
 @role_required('student')
 @rate_limit('ats')
@@ -412,11 +442,9 @@ def ats_check(user):
         if not drive:
             return jsonify({'error': 'Drive not found'}), 404
 
-        # build JD from drive info
-        job_desc = f"Job Title: {drive.job_title or ''}\n"
-        job_desc += f"Description: {drive.job_description or ''}\n"
-        job_desc += f"Required Branch: {drive.eligibility_branch or 'All'}\n"
-        job_desc += f"Min CGPA: {drive.min_cgpa or 'None'}"
+        # Only the title and description. Branch and CGPA rules are checked when applying; sending them
+        # here made the scorer report words such as "branch" and "cgpa" as missing skills.
+        job_desc = f"{drive.job_title or ''}\n{drive.job_description or ''}".strip()
 
         # text from the stored resume PDF (any storage backend; legacy local paths still resolve)
         resume_text = ""
@@ -447,16 +475,13 @@ def ats_check(user):
         if cached:
             return jsonify({'result': cached, 'resume_preview': resume_text[:200] + '...', 'cached': True}), 200
 
-        # call HF API with timeout guard
-        from gradio_client import Client
         try:
-            client = Client("parthjain/ResumeAnalyser")
-            result = client.predict(resume_text, job_desc, api_name="/analyze_resume")
-        except Exception as hf_e:
-            # HF Space sleeping/unreachable — degrade gracefully instead of 500 (and never cache the fallback)
-            log.warning('hf_api_fallback', extra={'event': 'hf_api_fallback', 'student_id': student.id, 'drive_id': drive_id, 'reason': str(hf_e)[:120]})
+            result = _score_resume(resume_text, job_desc, current_app.config.get('ATS_TIMEOUT_SECONDS', 45))
+        except Exception as hf_e:  # noqa: BLE001
+            # Sleeping, unreachable or too slow. Say so, show no internal detail, and never cache it.
+            log.warning('hf_api_fallback', extra={'event': 'hf_api_fallback', 'student_id': student.id, 'drive_id': drive_id, 'reason': f'{type(hf_e).__name__}: {str(hf_e)[:120]}'})
             return jsonify({
-                'result': f"ATS service temporarily unavailable (HF Space sleeping). Fallback — Resume preview matches JD branch {drive.eligibility_branch} min CGPA {drive.min_cgpa}. Raw error: {str(hf_e)[:100]}",
+                'result': 'Your resume was not scored: the scoring service did not respond. Please try again in a few minutes.',
                 'resume_preview': resume_text[:200] + '...',
                 'fallback': True,
                 'retry_after_minutes': 10,

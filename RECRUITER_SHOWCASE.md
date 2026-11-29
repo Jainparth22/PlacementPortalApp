@@ -59,7 +59,7 @@ Here are a few real roadblocks I hit during development and how I solved them:
   *Fix:* I added a check before dispatching tasks. If the broker is unreachable, the application falls back to running the heavy function synchronously directly in the request lifecycle. 
 
 - **The Sleeping AI Model:** The HuggingFace API I used for the ATS resume parsing sleeps after inactivity, causing 20-second timeouts. 
-  *Fix:* I aggressively cached successful ATS results for 10 minutes. If the API times out, I catch the error and return a graceful fallback score based on the user's plain-text profile instead of throwing a `500 Server Error`.
+  *Fix:* Successful results are cached for 10 minutes and the call has a time limit. If the service does not answer, the student is told the resume was not scored, with no internal error shown.
 
 ---
 
