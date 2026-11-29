@@ -8,6 +8,8 @@ from auth import role_required
 from cache import cache_get_or_set, make_key, invalidate
 from pagination import paginated_response
 from idempotency import idempotent
+from storage import get_storage
+from workflow import COMPANY_TRANSITIONS, OPEN_STATUSES, move_application
 from datetime import datetime
 from validators import validate_email, validate_password, validate_phone, validate_url, validate_cgpa, validate_year, validate_name, clean_text
 
@@ -249,34 +251,70 @@ def update_drive(user, id):
     if drive.status in ('closed', 'rejected'):
         return jsonify({'error': 'Cannot edit a closed or rejected drive'}), 400
 
-    data = request.json
-    if data.get('drive_name'):
-        drive.drive_name = clean_text(data['drive_name'], 200)
-    if data.get('job_title'):
-        drive.job_title = clean_text(data['job_title'], 150)
-    if data.get('job_description'):
-        drive.job_description = clean_text(data['job_description'])
-    if data.get('eligibility_branch'):
-        drive.eligibility_branch = clean_text(data['eligibility_branch'], 200)
-    if 'min_cgpa' in data:
-        drive.min_cgpa = float(data['min_cgpa'])
-    if data.get('eligible_year'):
-        drive.eligible_year = int(data['eligible_year'])
-    if data.get('application_deadline'):
-        try:
-            drive.application_deadline = datetime.fromisoformat(data['application_deadline'])
-        except ValueError:
-            pass
-    if data.get('location'):
-        drive.location = clean_text(data['location'], 100)
-    if data.get('salary'):
-        drive.salary = clean_text(data['salary'], 100)
-    if data.get('job_type'):
-        drive.job_type = clean_text(data['job_type'], 50)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'No data provided'}), 400
+    changes, error = _drive_changes(drive, data)
+    if error:
+        return jsonify({'error': error}), 400
+
+    for field, value in changes.items():
+        setattr(drive, field, value)
+
+    # What the admin approved is no longer what is shown, so it has to be approved again.
+    needs_review = bool(changes) and drive.status == 'approved'
+    if needs_review:
+        drive.status = 'pending'
+        admin = User.query.filter_by(role='admin').first()
+        if admin:
+            notify(admin.id, f'Drive "{drive.drive_name}" by {company.company_name} was changed and needs approval again.')
 
     db.session.commit()
-    invalidate('drives', company_cache_ns(company.id))
-    return jsonify({'message': 'Drive updated', 'drive': drive.to_dict()}), 200
+    invalidate('stats', 'drives', company_cache_ns(company.id))
+    message = ('Changes saved. The drive is hidden from students until an admin approves it again.'
+               if needs_review else 'Drive updated')
+    return jsonify({'message': message, 'needs_review': needs_review, 'drive': drive.to_dict()}), 200
+
+
+def _drive_changes(drive, data):
+    """(fields whose value really differs, error message). The edit form resends unchanged fields."""
+    changes = {}
+    texts = {'drive_name': 200, 'job_title': 150, 'job_description': None, 'eligibility_branch': 200,
+             'location': 100, 'salary': 100, 'job_type': 50}
+    for field, limit in texts.items():
+        if data.get(field):
+            value = clean_text(data[field], limit) if limit else clean_text(data[field])
+            old = getattr(drive, field) or ''
+            if value and value != (clean_text(old, limit) if limit else clean_text(old)):
+                changes[field] = value
+
+    if data.get('min_cgpa') not in (None, ''):
+        ok, err = validate_cgpa(data['min_cgpa'])
+        if not ok:
+            return None, err
+        if float(data['min_cgpa']) != float(drive.min_cgpa or 0):
+            changes['min_cgpa'] = float(data['min_cgpa'])
+
+    if data.get('eligible_year'):
+        ok, err = validate_year(data['eligible_year'])
+        if not ok:
+            return None, err
+        if int(data['eligible_year']) != drive.eligible_year:
+            changes['eligible_year'] = int(data['eligible_year'])
+
+    if data.get('application_deadline'):
+        try:
+            deadline = datetime.fromisoformat(data['application_deadline']).replace(tzinfo=None)
+        except (TypeError, ValueError):
+            return None, 'Invalid deadline format'
+        old = drive.application_deadline
+        # the form works to the minute
+        if not old or deadline.replace(second=0, microsecond=0) != old.replace(second=0, microsecond=0):
+            if deadline < datetime.utcnow():
+                return None, 'Deadline must be in the future'
+            changes['application_deadline'] = deadline
+
+    return changes, None
 
 
 @company_bp.route('/api/company/drives/<int:id>', methods=['DELETE'])
@@ -286,7 +324,7 @@ def delete_drive(user, id):
     drive = PlacementDrive.query.get_or_404(id)
     if drive.company_id != company.id:
         return jsonify({'error': 'Unauthorized'}), 403
-    if drive.status == 'approved' and drive.applications.count() > 0:
+    if drive.applications.count() > 0:   # whatever its status: deleting would erase students' applications
         return jsonify({'error': 'Cannot delete drive with existing applications'}), 400
 
     db.session.delete(drive)
@@ -319,31 +357,39 @@ def update_application_status(user, id):
     if not drive or drive.company_id != company.id:
         return jsonify({'error': 'Unauthorized'}), 403
 
-    data = request.json
-    new_status = data.get('status', '').strip()
+    data = request.get_json(silent=True) or {}
+    new_status = str(data.get('status', '')).strip()
     if new_status not in ('applied', 'shortlisted', 'selected', 'rejected'):
         return jsonify({'error': 'Invalid status'}), 400
+    remarks = clean_text(data.get('remarks', app.remarks))
 
-    app.status = new_status
-    app.remarks = clean_text(data.get('remarks', app.remarks))
+    if new_status == app.status:   # pressing the same button again changes nothing
+        app.remarks = remarks
+        db.session.commit()
+        return jsonify({'message': 'Application status unchanged', 'application': app.to_dict()}), 200
 
-    # If selected, create placement history
+    current = app.status
+    if new_status not in COMPANY_TRANSITIONS.get(current, ()):
+        return jsonify({'error': f'An application that is {current} cannot be changed to {new_status}.'}), 409
+    if not move_application(app, new_status, remarks=remarks):
+        db.session.rollback()
+        return jsonify({'error': 'This application was just changed. Reload and try again.'}), 409
+
+    # Runs once: only the request that moved the row reaches this point.
     if new_status == 'selected':
         from models import PlacementHistory
-        history = PlacementHistory(
+        db.session.add(PlacementHistory(
             student_id=app.student_id,
             company_name=drive.company.company_name,
             job_title=drive.job_title,
             selection_date=datetime.utcnow(),
             salary=drive.salary,
             status='selected',
-        )
-        db.session.add(history)
+        ))
 
-    # Notify student
     notify(app.student.user_id, f'Your application for "{drive.drive_name}" has been updated to: {new_status}.')
     db.session.commit()
-    invalidate('stats')
+    invalidate('stats', company_cache_ns(company.id))
     return jsonify({'message': 'Application status updated', 'application': app.to_dict()}), 200
 
 
@@ -359,7 +405,10 @@ def schedule_interview(user, id):
     if not drive or drive.company_id != company.id:
         return jsonify({'error': 'Unauthorized'}), 403
 
-    data = request.json
+    if app.status not in OPEN_STATUSES:
+        return jsonify({'error': f'Cannot schedule an interview for an application that is {app.status}.'}), 409
+
+    data = request.get_json(silent=True) or {}
     interview_date = None
     if data.get('interview_date'):
         try:
@@ -374,10 +423,10 @@ def schedule_interview(user, id):
         venue=clean_text(data.get('venue', ''), 200),
         result='pending',
     )
+    if not move_application(app, 'shortlisted', interview_type=data.get('mode', 'Online')):
+        db.session.rollback()
+        return jsonify({'error': 'This application was just changed. Reload and try again.'}), 409
     db.session.add(interview)
-
-    app.status = 'shortlisted'
-    app.interview_type = data.get('mode', 'Online')
 
     notify(app.student.user_id, f'Interview scheduled for "{drive.drive_name}" on {interview_date.strftime("%Y-%m-%d %H:%M") if interview_date else "TBD"}. Mode: {data.get("mode", "Online")}.')
     db.session.commit()
@@ -395,6 +444,9 @@ def update_interview_result(user, id):
     if not drive or drive.company_id != company.id:
         return jsonify({'error': 'Unauthorized'}), 403
 
+    if app.status != 'shortlisted':
+        return jsonify({'error': f'Cannot record an interview result for an application that is {app.status}.'}), 409
+
     # Get the most recent interview for this application
     interview = Interview.query.filter_by(application_id=app.id).order_by(Interview.id.desc()).first()
     if not interview:
@@ -410,6 +462,30 @@ def update_interview_result(user, id):
     notify(app.student.user_id, f'Your interview for "{drive.drive_name}" result: {data["result"].upper()}.')
     db.session.commit()
     return jsonify({'message': 'Interview result updated', 'interview': interview.to_dict()}), 200
+
+
+# resume of an applicant to one of this company's drives
+@company_bp.route('/api/company/applications/<int:id>/resume', methods=['GET'])
+@role_required('company')
+def applicant_resume(user, id):
+    app = Application.query.get_or_404(id)
+    company = CompanyProfile.query.filter_by(user_id=user.id).first()
+    drive = PlacementDrive.query.get(app.drive_id)
+
+    if not company or not drive or drive.company_id != company.id:
+        return jsonify({'error': 'Unauthorized'}), 403
+    if company.approval_status != 'approved':
+        return jsonify({'error': 'Company is not approved'}), 403
+    if app.status == 'withdrawn':
+        return jsonify({'error': 'The student withdrew this application'}), 403
+    if not app.student or not app.student.resume_path:
+        return jsonify({'error': 'This student has not uploaded a resume'}), 404
+
+    log.info('resume_viewed', extra={'event': 'resume_viewed', 'company_id': company.id, 'application_id': app.id})
+    try:
+        return get_storage().send(app.student.resume_path, f'resume_application_{app.id}.pdf', 'application/pdf')
+    except (FileNotFoundError, ValueError):
+        return jsonify({'error': 'Resume file not found'}), 404
 
 
 # drive interviews — paginated (manual list pagination)

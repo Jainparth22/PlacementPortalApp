@@ -108,7 +108,7 @@ def approve_company(user, id):
     company.approval_status = 'approved'
     notify(company.user_id, f'Your company "{company.company_name}" has been approved! You can now create placement drives.')
     db.session.commit()
-    invalidate('stats')
+    invalidate('stats', 'drives')   # which drives students see depends on the company
     return jsonify({'message': 'Company approved', 'company': company.to_dict()}), 200
 
 
@@ -121,7 +121,7 @@ def reject_company(user, id):
     remarks = data.get('remarks', '') if data else ''
     notify(company.user_id, f'Your company "{company.company_name}" registration was rejected. {remarks}')
     db.session.commit()
-    invalidate('stats')
+    invalidate('stats', 'drives')   # which drives students see depends on the company
     return jsonify({'message': 'Company rejected', 'company': company.to_dict()}), 200
 
 
@@ -141,7 +141,7 @@ def blacklist_company(user, id):
         msg = f'Company "{company.company_name}" has been blacklisted.'
 
     db.session.commit()
-    invalidate('stats')
+    invalidate('stats', 'drives')   # which drives students see depends on the company
     return jsonify({'message': msg, 'company': company.to_dict()}), 200
 
 
